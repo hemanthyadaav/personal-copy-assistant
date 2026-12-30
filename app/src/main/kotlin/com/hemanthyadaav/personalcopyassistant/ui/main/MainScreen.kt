@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hemanthyadaav.personalcopyassistant.BuildConfig
 import com.hemanthyadaav.personalcopyassistant.ble.BleConnectionState
 import com.hemanthyadaav.personalcopyassistant.ble.BleUiState
 import com.hemanthyadaav.personalcopyassistant.data.SendMode
@@ -330,60 +331,87 @@ private fun BleClipboardSection(
         }
     }
 
-    // 3. Auto-Sync Every Copy Card
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    // 3. Auto-Sync Every Copy Card (autosync flavor) or 1-Tap Shortcut Tip (standard flavor)
+    if (BuildConfig.AUTO_SYNC_SUPPORTED) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Auto-Sync Every Copy",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = if (isAutoSyncServiceRunning) {
-                            "Accessibility service active — copies sync straight to Mac Cmd+V!"
-                        } else {
-                            "Enable Accessibility Service once so every copy automatically syncs to Mac Cmd+V."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-Sync Every Copy",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (isAutoSyncServiceRunning) {
+                                "Accessibility service active — copies sync straight to Mac Cmd+V!"
+                            } else {
+                                "Enable Accessibility Service once so every copy automatically syncs to Mac Cmd+V."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoSyncEnabled,
+                        onCheckedChange = onAutoSyncToggle,
                     )
                 }
-                Switch(
-                    checked = autoSyncEnabled,
-                    onCheckedChange = onAutoSyncToggle,
-                )
-            }
 
-            if (!isAutoSyncServiceRunning) {
-                FilledTonalButton(
-                    onClick = onOpenAccessibilitySettings,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Enable Auto-Sync in Accessibility Settings")
+                if (!isAutoSyncServiceRunning) {
+                    FilledTonalButton(
+                        onClick = onOpenAccessibilitySettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Enable Auto-Sync in Accessibility Settings")
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Ready: copy any RSA code or text in any app → press Cmd+V on your Mac.",
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Ready: copy any RSA code or text in any app → press Cmd+V on your Mac.",
-                        modifier = Modifier.padding(10.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+            }
+        }
+    } else {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "1-Tap Shortcut Tip",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Add the \"Send to Mac\" Quick Settings tile (next to Wi-Fi & Bluetooth) or use Share → Send to Mac to copy text to your Mac clipboard without switching apps.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

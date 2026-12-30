@@ -29,9 +29,9 @@ wait_for_pbpaste() {
 }
 
 step "1. Android JVM Unit Tests (HidKeyMap + Frame Protocol)"
-(cd "$ROOT_DIR" && ./gradlew testDebugUnitTest --no-daemon >/dev/null) \
-  && pass "Gradle testDebugUnitTest" \
-  || fail "Gradle testDebugUnitTest failed"
+(cd "$ROOT_DIR" && ./gradlew testStandardDebugUnitTest testAutosyncDebugUnitTest --no-daemon >/dev/null) \
+  && pass "Gradle unit tests (standard + autosync)" \
+  || fail "Gradle unit tests failed"
 
 step "2. macOS Swift Unit Tests (FrameDecoder)"
 TMP_TEST_BIN="$(mktemp /tmp/frame_decoder_test.XXXXXX)"

@@ -4,8 +4,8 @@ Quickly send copied RSA auth codes, OTPs, URLs, and text from **any Android 9+ p
 
 1. **Mac Clipboard (`Cmd+V` over Bluetooth RFCOMM) — Recommended:**
    - Runs a tiny, self-contained Swift menu bar receiver on your Mac (no installer, no admin/sudo, no Wi-Fi required).
-   - Supports **Auto-Sync Every Copy** via an optional local Android Accessibility Service: copy an RSA code or any text on your phone → press **`Cmd+V`** on your Mac!
    - Protected by a 6-digit Pairing PIN shown in your Mac menu bar (entered once, saved permanently).
+   - Optional **Auto-Sync Every Copy** edition automatically detects copies on your phone so you just press **`Cmd+V`** on your Mac.
 2. **Bluetooth Keyboard (HID) — Zero Mac Software:**
    - Works on locked-down Macs with **zero** Mac software installed.
    - Your phone acts as a Bluetooth keyboard and types copied codes straight at your Mac's cursor (~200 ms).
@@ -16,24 +16,28 @@ Quickly send copied RSA auth codes, OTPs, URLs, and text from **any Android 9+ p
 
 Grab the latest pre-built files from **[GitHub Releases](https://github.com/hemanthyadaav/personal-copy-assistant/releases/latest)**:
 
-### 1. Android Phone (`PersonalCopyAssistant-v1.0.0.apk`)
-1. Download **`PersonalCopyAssistant-v1.0.0.apk`** on your Android phone (Android 9+) and tap to install.
-   - If prompted, enable **Install unknown apps** for your browser/Files app.
+| File | Best For |
+|---|---|
+| **`PersonalCopyAssistant-v1.0.1.apk`** *(Recommended)* | **Standard Android APK** — Mac `Cmd+V` over Bluetooth + BT Keyboard (HID) + Quick Settings tile + Share menu. **No Accessibility Service**, so it installs cleanly without triggering Play Protect's Enhanced Fraud Protection block. |
+| **`PersonalCopyAssistant-v1.0.1-autosync.apk`** | **Auto-Sync Android APK** — Everything in Standard **plus** automatic background copy sync via Android Accessibility Service. *(Because Android 14/15 Play Protect blocks browser-sideloaded Accessibility APKs, install via `adb install` or temporarily pause Play Protect scanning during install.)* |
+| **`PersonalCopyReceiver-macOS-v1.0.1.zip`** | **Mac Menu Bar Receiver** (Universal binary for Apple Silicon M1–M4 & Intel Macs, macOS 13+) — required only for `Cmd+V` clipboard mode. |
+
+### 1. Install on Android (Android 9+)
+1. Download **`PersonalCopyAssistant-v1.0.1.apk`** on your phone and tap to install (allow **Install unknown apps** if prompted).
 2. Pair your Android phone with your Mac in **Bluetooth Settings** (if not already paired).
 3. Open **Personal Copy Assistant** and grant **Nearby Devices** permission.
 
-### 2. Mac Menu Bar Receiver (`PersonalCopyReceiver-macOS-v1.0.0.zip`) *(for `Cmd+V` clipboard mode)*
-1. Download and unzip **`PersonalCopyReceiver-macOS-v1.0.0.zip`** (Universal binary — works on both Apple Silicon M1–M4 and Intel Macs, macOS 13+).
+### 2. Run on Mac *(for `Cmd+V` clipboard mode)*
+1. Download and unzip **`PersonalCopyReceiver-macOS-v1.0.1.zip`**.
 2. Open **`PersonalCopyReceiver.app`**:
-   - First time on a new Mac, macOS Gatekeeper may warn about an unidentified developer: **Right-click → Open → Open** (or run `xattr -dr com.apple.quarantine PersonalCopyReceiver.app` in Terminal).
+   - First time on a new Mac, macOS Gatekeeper may warn about an unidentified developer: **Right-click → Open → Open** (or run `xattr -dr com.apple.quarantine PersonalCopyReceiver.app`).
    - Click **Allow** when macOS asks for Bluetooth permission.
-3. Click the **clipboard icon** in your Mac's top menu bar to view your **6-digit Pairing PIN**.
+3. Click the **clipboard icon** in your Mac's top menu bar to view your **6-digit Pairing PIN** and enter it once in the Android app.
 
-### 3. Connect & Enable Auto-Sync
-1. Enter your Mac's **6-digit Pairing PIN** once in the Android app and tap **Scan & Connect Mac**.
-2. *(Optional — for automatic copy sync)* Tap **Enable Auto-Sync in Accessibility Settings** and toggle **Personal Copy Assistant** ON.
-   - **Android 13–15 sideload note:** If Android says *"Restricted setting"*, go to **Settings → Apps → Personal Copy Assistant → ⋮ (top right) → Allow restricted settings**, then toggle Accessibility ON.
-3. Copy any RSA code or text on your phone → press **`Cmd+V`** on your Mac!
+### 3. Fast Everyday Triggers
+- **Standard APK:** Pull down Quick Settings and add the **Send to Mac** tile (1-tap send from any app), or use **Share → Send to Mac**.
+- **Auto-Sync APK:** Tap **Enable Auto-Sync in Accessibility Settings** and turn on **Personal Copy Assistant**.
+  - *Android 13–15 sideload note:* If Android says *"Restricted setting"*, go to **Settings → Apps → Personal Copy Assistant → ⋮ (top right) → Allow restricted settings**, then enable Accessibility.
 
 ---
 
@@ -48,8 +52,6 @@ Switch to the **BT Keyboard** tab at the top of the Android app:
 ## Building from Source
 
 ### Mac Menu Bar Receiver
-No Xcode or external packages needed — uses macOS built-in `swiftc`:
-
 ```bash
 ./mac-receiver/build.sh                    # native build for this Mac
 UNIVERSAL=1 ./mac-receiver/build.sh        # Universal binary (arm64 + x86_64)
@@ -62,13 +64,10 @@ Requires Android SDK (`compileSdk 36`, `minSdk 28`) and JDK 17:
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME=~/Library/Android/sdk
-./gradlew testDebugUnitTest assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
+./gradlew testStandardDebugUnitTest testAutosyncDebugUnitTest assembleStandardRelease assembleAutosyncRelease
 ```
 
 ### Automated Tests & Live E2E Verification
-Runs Android JVM unit tests, macOS Swift `FrameDecoder` tests, and live USB-connected Android → Mac Bluetooth `pbpaste` verification:
-
 ```bash
 ./scripts/e2e_verify.sh
 ```
