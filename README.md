@@ -18,17 +18,17 @@ Grab the latest pre-built files from **[GitHub Releases](https://github.com/hema
 
 | File | Best For |
 |---|---|
-| **`PersonalCopyAssistant-v1.0.1.apk`** *(Recommended)* | **Standard Android APK** — Mac `Cmd+V` over Bluetooth + BT Keyboard (HID) + Quick Settings tile + Share menu. **No Accessibility Service**, so it installs cleanly without triggering Play Protect's Enhanced Fraud Protection block. |
-| **`PersonalCopyAssistant-v1.0.1-autosync.apk`** | **Auto-Sync Android APK** — Everything in Standard **plus** automatic background copy sync via Android Accessibility Service. *(Because Android 14/15 Play Protect blocks browser-sideloaded Accessibility APKs, install via `adb install` or temporarily pause Play Protect scanning during install.)* |
-| **`PersonalCopyReceiver-macOS-v1.0.1.zip`** | **Mac Menu Bar Receiver** (Universal binary for Apple Silicon M1–M4 & Intel Macs, macOS 13+) — required only for `Cmd+V` clipboard mode. |
+| **`PersonalCopyAssistant-v1.0.2.apk`** *(Recommended)* | **Standard Android APK** — Mac `Cmd+V` over Bluetooth + BT Keyboard (HID) + Quick Settings tile + Share menu. **No Accessibility Service**, so it installs cleanly without triggering Play Protect's Enhanced Fraud Protection block. |
+| **`PersonalCopyAssistant-v1.0.2-autosync.apk`** | **Auto-Sync Android APK** — Everything in Standard **plus** automatic background copy sync via Android Accessibility Service (with 1-tap **Open App Info** helper for Android 13–15 Restricted Settings). *(Install via `adb install` or temporarily pause Play Protect scanning during install.)* |
+| **`PersonalCopyReceiver-macOS-v1.0.2.zip`** | **Mac Menu Bar Receiver** (Universal binary for Apple Silicon M1–M4 & Intel Macs, macOS 13+) — required only for `Cmd+V` clipboard mode. |
 
 ### 1. Install on Android (Android 9+)
-1. Download **`PersonalCopyAssistant-v1.0.1.apk`** on your phone and tap to install (allow **Install unknown apps** if prompted).
+1. Download **`PersonalCopyAssistant-v1.0.2.apk`** on your phone and tap to install (allow **Install unknown apps** if prompted).
 2. Pair your Android phone with your Mac in **Bluetooth Settings** (if not already paired).
 3. Open **Personal Copy Assistant** and grant **Nearby Devices** permission.
 
 ### 2. Run on Mac *(for `Cmd+V` clipboard mode)*
-1. Download and unzip **`PersonalCopyReceiver-macOS-v1.0.1.zip`**.
+1. Download and unzip **`PersonalCopyReceiver-macOS-v1.0.2.zip`**.
 2. Open **`PersonalCopyReceiver.app`**:
    - First time on a new Mac, macOS Gatekeeper may warn about an unidentified developer: **Right-click → Open → Open** (or run `xattr -dr com.apple.quarantine PersonalCopyReceiver.app`).
    - Click **Allow** when macOS asks for Bluetooth permission.

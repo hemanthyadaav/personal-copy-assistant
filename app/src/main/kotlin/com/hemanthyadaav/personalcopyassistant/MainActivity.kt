@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
                         onMakeDiscoverable = ::requestDiscoverable,
                         onOpenBluetoothSettings = ::openBluetoothSettings,
                         onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                        onOpenAppInfoSettings = ::openAppInfoSettings,
                         onReadClipboard = ::readClipboardText,
                     )
                 }
@@ -126,6 +128,14 @@ class MainActivity : ComponentActivity() {
 
     private fun openAccessibilitySettings() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    private fun openAppInfoSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        startActivity(intent)
     }
 
     private fun readClipboardText(): String? {

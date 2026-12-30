@@ -66,6 +66,7 @@ fun MainScreen(
     onMakeDiscoverable: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
     onReadClipboard: () -> String?,
 ) {
     val hidState by viewModel.hidState.collectAsStateWithLifecycle()
@@ -167,6 +168,7 @@ fun MainScreen(
                     onDisconnect = viewModel::disconnectBleMac,
                     onAutoSyncToggle = viewModel::setAutoSyncOnCopy,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenAppInfoSettings = onOpenAppInfoSettings,
                     onRefreshClipboard = { viewModel.updateClipboardPreview(onReadClipboard()) },
                     onSendClipboard = {
                         val current = onReadClipboard()
@@ -220,6 +222,7 @@ private fun BleClipboardSection(
     onDisconnect: () -> Unit,
     onAutoSyncToggle: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
     onRefreshClipboard: () -> Unit,
     onSendClipboard: () -> Unit,
     onManualTextChange: (String) -> Unit,
@@ -368,11 +371,22 @@ private fun BleClipboardSection(
                 }
 
                 if (!isAutoSyncServiceRunning) {
+                    Text(
+                        text = "Android 13–15 sideload tip: if Accessibility is restricted, tap Step 1 first → ⋮ (top right) → Allow restricted settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onOpenAppInfoSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("1. Open App Info (Allow Restricted Settings)")
+                    }
                     FilledTonalButton(
                         onClick = onOpenAccessibilitySettings,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Enable Auto-Sync in Accessibility Settings")
+                        Text("2. Enable Auto-Sync in Accessibility Settings")
                     }
                 } else {
                     Surface(
