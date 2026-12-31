@@ -17,8 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import com.hemanthyadaav.personalcopyassistant.ble.BleClipboardClient
-import com.hemanthyadaav.personalcopyassistant.hid.HidKeyboardController
+import com.hemanthyadaav.personalcopyassistant.bt.BtClipboardClient
 import com.hemanthyadaav.personalcopyassistant.ui.main.MainScreen
 import com.hemanthyadaav.personalcopyassistant.ui.main.MainScreenViewModel
 import com.hemanthyadaav.personalcopyassistant.ui.theme.PersonalCopyAssistantTheme
@@ -30,27 +29,20 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        viewModel.refreshAllBluetoothState()
+        viewModel.refreshBluetoothState()
     }
 
     private val enableBluetoothLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        viewModel.refreshAllBluetoothState()
-    }
-
-    private val discoverableLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        viewModel.refreshAllBluetoothState()
+        viewModel.refreshBluetoothState()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        HidKeyboardController.init(this)
-        BleClipboardClient.init(this)
+        BtClipboardClient.init(this)
 
-        if (!BleClipboardClient.hasBlePermissions(this)) {
+        if (!BtClipboardClient.hasConnectPermission(this)) {
             requestRequiredPermissions()
         }
 
@@ -65,7 +57,6 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         onRequestPermissions = ::requestRequiredPermissions,
                         onEnableBluetooth = ::requestEnableBluetooth,
-                        onMakeDiscoverable = ::requestDiscoverable,
                         onOpenBluetoothSettings = ::openBluetoothSettings,
                         onOpenAccessibilitySettings = ::openAccessibilitySettings,
                         onOpenAppInfoSettings = ::openAppInfoSettings,
@@ -78,7 +69,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshAllBluetoothState()
+        viewModel.refreshBluetoothState()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -89,37 +80,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestRequiredPermissions() {
-        val perms = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                add(Manifest.permission.BLUETOOTH_SCAN)
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-                add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            } else {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (perms.isNotEmpty()) {
-            permissionLauncher.launch(perms.toTypedArray())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
         }
     }
 
     private fun requestEnableBluetooth() {
         enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-    }
-
-    private fun requestDiscoverable() {
-        if (!HidKeyboardController.hasBluetoothAdvertisePermission(this)) {
-            requestRequiredPermissions()
-            return
-        }
-        HidKeyboardController.bindHidProfile()
-        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 180)
-        }
-        discoverableLauncher.launch(intent)
     }
 
     private fun openBluetoothSettings() {

@@ -1,4 +1,4 @@
-package com.hemanthyadaav.personalcopyassistant.ble
+package com.hemanthyadaav.personalcopyassistant.bt
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -7,12 +7,15 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.hemanthyadaav.personalcopyassistant.data.AppPreferences
+import com.hemanthyadaav.personalcopyassistant.tile.TypeClipboardTileService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,35 +29,40 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-sealed interface BleConnectionState {
-    data object Disconnected : BleConnectionState
-    data object Scanning : BleConnectionState
-    data class Connecting(val macName: String) : BleConnectionState
-    data class Connected(val macName: String, val macAddress: String) : BleConnectionState
+data class PairedMac(
+    val address: String,
+    val name: String,
+    val isComputer: Boolean,
+)
+
+sealed interface BtConnectionState {
+    data object Disconnected : BtConnectionState
+    data class Connecting(val macName: String) : BtConnectionState
+    data class Connected(val macName: String, val macAddress: String) : BtConnectionState
 }
 
-data class BleUiState(
-    val hasScanPermission: Boolean = true,
+data class BtUiState(
     val hasConnectPermission: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
-    val connectionState: BleConnectionState = BleConnectionState.Disconnected,
+    val connectionState: BtConnectionState = BtConnectionState.Disconnected,
+    val bondedDevices: List<PairedMac> = emptyList(),
+    val selectedAddress: String? = null,
     val isSending: Boolean = false,
-    val statusMessage: String = "Open Personal Copy Receiver on your Mac, enter the 6-digit PIN, then tap Connect.",
+    val statusMessage: String = "Open Personal Copy Receiver on your Mac, then tap Connect.",
     val lastSyncedSummary: String? = null,
     val lastError: String? = null,
 )
 
-sealed interface BleSendResult {
-    data class Success(val charCount: Int, val macName: String) : BleSendResult
-    data class Failure(val reason: String) : BleSendResult
+sealed interface BtSendResult {
+    data class Success(val charCount: Int, val macName: String) : BtSendResult
+    data class Failure(val reason: String) : BtSendResult
 }
 
 /**
- * Bluetooth Classic RFCOMM clipboard client targeting Personal Copy Receiver on macOS.
- * Uses the existing paired Bluetooth link (no BLE MIC/LTK issues, no 20-byte MTU limits,
- * instant full-UTF-8 delivery straight into Mac Cmd+V).
+ * Zero-config Bluetooth Classic RFCOMM clipboard client targeting Personal Copy Receiver on macOS.
+ * Security is enforced by OS-level Bluetooth pairing and AES-CCM link encryption.
  */
-object BleClipboardClient {
+object BtClipboardClient {
     private const val TAG = "BtClipboardClient"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,8 +80,8 @@ object BleClipboardClient {
     @Volatile
     private var connectedMacAddress: String = ""
 
-    private val _state = MutableStateFlow(BleUiState())
-    val state: StateFlow<BleUiState> = _state.asStateFlow()
+    private val _state = MutableStateFlow(BtUiState())
+    val state: StateFlow<BtUiState> = _state.asStateFlow()
 
     fun init(context: Context) {
         if (initialized) return
@@ -87,23 +95,65 @@ object BleClipboardClient {
         refreshState()
     }
 
-    fun hasBlePermissions(context: Context): Boolean = hasConnectPermission(context)
-
-    fun hasScanPermission(context: Context): Boolean = true
-
     fun hasConnectPermission(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
     }
 
+    @SuppressLint("MissingPermission")
     fun refreshState() {
         if (!initialized) return
+        val hasPerm = hasConnectPermission(appContext)
+        val btEnabled = bluetoothAdapter?.isEnabled == true
+        val saved = prefs.load()
+
+        val bonded = if (hasPerm && btEnabled) {
+            runCatching {
+                bluetoothAdapter?.bondedDevices.orEmpty().map { device ->
+                    val majorClass = device.bluetoothClass?.majorDeviceClass
+                    PairedMac(
+                        address = device.address,
+                        name = device.name?.takeIf { it.isNotBlank() } ?: device.address,
+                        isComputer = majorClass == BluetoothClass.Device.Major.COMPUTER,
+                    )
+                }.sortedWith(
+                    compareByDescending<PairedMac> { it.address == saved.lastDeviceAddress }
+                        .thenByDescending { it.isComputer }
+                        .thenBy { it.name.lowercase() }
+                )
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val currentSelected = _state.value.selectedAddress
+            ?.takeIf { addr -> bonded.any { it.address == addr } }
+            ?: saved.lastDeviceAddress?.takeIf { addr -> bonded.any { it.address == addr } }
+            ?: bonded.firstOrNull { it.isComputer }?.address
+            ?: bonded.firstOrNull()?.address
+
         _state.update {
             it.copy(
-                hasScanPermission = true,
-                hasConnectPermission = hasConnectPermission(appContext),
-                isBluetoothEnabled = bluetoothAdapter?.isEnabled == true,
+                hasConnectPermission = hasPerm,
+                isBluetoothEnabled = btEnabled,
+                bondedDevices = bonded,
+                selectedAddress = currentSelected,
+            )
+        }
+        requestTileRefresh()
+    }
+
+    fun selectDevice(address: String) {
+        val name = _state.value.bondedDevices.firstOrNull { it.address == address }?.name ?: address
+        prefs.saveLastDevice(address, name)
+        if (connectedMacAddress.isNotEmpty() && connectedMacAddress != address) {
+            disconnect()
+        }
+        _state.update {
+            it.copy(
+                selectedAddress = address,
+                lastError = null,
             )
         }
     }
@@ -115,7 +165,7 @@ object BleClipboardClient {
         }
     }
 
-    fun sendTextAsync(text: String, onComplete: (BleSendResult) -> Unit = {}) {
+    fun sendTextAsync(text: String, onComplete: (BtSendResult) -> Unit = {}) {
         scope.launch {
             val result = sendText(text)
             withContext(Dispatchers.Main) { onComplete(result) }
@@ -128,54 +178,45 @@ object BleClipboardClient {
                 closeSocketLocked()
                 _state.update {
                     it.copy(
-                        connectionState = BleConnectionState.Disconnected,
+                        connectionState = BtConnectionState.Disconnected,
                         statusMessage = "Disconnected from Mac.",
                         lastError = null,
                     )
                 }
+                requestTileRefresh()
             }
         }
     }
 
-    suspend fun sendText(text: String): BleSendResult = withContext(Dispatchers.IO) {
-        if (!initialized) return@withContext BleSendResult.Failure("App not initialized.")
+    suspend fun sendText(text: String): BtSendResult = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BtSendResult.Failure("App not initialized.")
         if (!hasConnectPermission(appContext)) {
-            return@withContext BleSendResult.Failure("Grant Nearby Devices permission first.")
+            return@withContext BtSendResult.Failure("Grant Nearby Devices permission first.")
         }
         if (bluetoothAdapter?.isEnabled != true) {
-            return@withContext BleSendResult.Failure("Turn on Bluetooth first.")
+            return@withContext BtSendResult.Failure("Turn on Bluetooth first.")
         }
         if (text.isEmpty()) {
-            return@withContext BleSendResult.Failure("Clipboard is empty.")
-        }
-
-        val pin = prefs.load().blePairingPin.trim()
-        if (pin.length != 6) {
-            val msg = "Enter the 6-digit Pairing PIN shown in your Mac menu bar."
-            _state.update { it.copy(lastError = msg, statusMessage = msg) }
-            return@withContext BleSendResult.Failure(msg)
+            return@withContext BtSendResult.Failure("Clipboard is empty.")
         }
 
         ioMutex.withLock {
             if (!ensureConnectedLocked()) {
                 val msg = _state.value.lastError
                     ?: "Could not reach Personal Copy Receiver on your Mac."
-                return@withLock BleSendResult.Failure(msg)
+                return@withLock BtSendResult.Failure(msg)
             }
 
-            val first = writeFrameLocked(pin, text)
-            if (first is BleSendResult.Success) return@withLock first
-            if ((first as BleSendResult.Failure).reason.contains("PIN", ignoreCase = true)) {
-                return@withLock first
-            }
+            val first = writeFrameLocked(text)
+            if (first is BtSendResult.Success) return@withLock first
 
             // Reconnect once if a stale RFCOMM socket dropped
-            Log.w(TAG, "First RFCOMM write failed (${first.reason}); reconnecting once")
+            Log.w(TAG, "First RFCOMM write failed (${(first as BtSendResult.Failure).reason}); reconnecting once")
             closeSocketLocked()
             if (!ensureConnectedLocked()) {
                 return@withLock first
             }
-            writeFrameLocked(pin, text)
+            writeFrameLocked(text)
         }
     }
 
@@ -185,9 +226,9 @@ object BleClipboardClient {
         val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptyList())
         if (bonded.isEmpty()) return null
 
-        val savedAddr = prefs.load().lastDeviceAddress
-        if (savedAddr != null) {
-            bonded.firstOrNull { it.address == savedAddr }?.let { return it }
+        val preferred = _state.value.selectedAddress ?: prefs.load().lastDeviceAddress
+        if (preferred != null) {
+            bonded.firstOrNull { it.address == preferred }?.let { return it }
         }
         return bonded.firstOrNull {
             it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER
@@ -212,7 +253,7 @@ object BleClipboardClient {
             val msg = "No paired Mac found. Pair your phone with your Mac in Bluetooth Settings first."
             _state.update {
                 it.copy(
-                    connectionState = BleConnectionState.Disconnected,
+                    connectionState = BtConnectionState.Disconnected,
                     statusMessage = msg,
                     lastError = msg,
                 )
@@ -226,26 +267,28 @@ object BleClipboardClient {
 
         _state.update {
             it.copy(
-                connectionState = BleConnectionState.Connecting(name),
+                connectionState = BtConnectionState.Connecting(name),
                 statusMessage = "Connecting to $name…",
                 lastError = null,
             )
         }
 
         return try {
-            Log.d(TAG, "Opening RFCOMM socket to $name (${target.address}) UUID=${BleClipboardProtocol.SERVICE_UUID}")
-            val socket = target.createRfcommSocketToServiceRecord(BleClipboardProtocol.SERVICE_UUID)
+            Log.d(TAG, "Opening RFCOMM socket to $name (${target.address}) UUID=${BtClipboardProtocol.SERVICE_UUID}")
+            val socket = target.createRfcommSocketToServiceRecord(BtClipboardProtocol.SERVICE_UUID)
             socket.connect()
             activeSocket = socket
             prefs.saveLastDevice(target.address, name)
             Log.d(TAG, "RFCOMM connected to $name!")
             _state.update {
                 it.copy(
-                    connectionState = BleConnectionState.Connected(name, target.address),
+                    connectionState = BtConnectionState.Connected(name, target.address),
+                    selectedAddress = target.address,
                     statusMessage = "Connected to $name — ready for Cmd+V!",
                     lastError = null,
                 )
             }
+            requestTileRefresh()
             true
         } catch (e: IOException) {
             Log.w(TAG, "RFCOMM connect failed to $name", e)
@@ -253,18 +296,19 @@ object BleClipboardClient {
             val msg = "Could not connect to $name. Make sure Personal Copy Receiver is running in your Mac's menu bar."
             _state.update {
                 it.copy(
-                    connectionState = BleConnectionState.Disconnected,
+                    connectionState = BtConnectionState.Disconnected,
                     statusMessage = msg,
                     lastError = msg,
                 )
             }
+            requestTileRefresh()
             false
         }
     }
 
-    private fun writeFrameLocked(pin: String, text: String): BleSendResult {
-        val socket = activeSocket ?: return BleSendResult.Failure("Not connected to Mac.")
-        val frame = BleClipboardProtocol.encodeFrame(pin, text)
+    private fun writeFrameLocked(text: String): BtSendResult {
+        val socket = activeSocket ?: return BtSendResult.Failure("Not connected to Mac.")
+        val frame = BtClipboardProtocol.encodeFrame(text)
 
         _state.update {
             it.copy(
@@ -280,28 +324,20 @@ object BleClipboardClient {
             out.flush()
 
             val ack = socket.inputStream.read()
-            when (ack) {
-                BleClipboardProtocol.ACK_OK -> {
-                    val summary = "Copied ${text.length} chars to $connectedMacName — press Cmd+V"
-                    _state.update {
-                        it.copy(
-                            statusMessage = summary,
-                            lastSyncedSummary = summary,
-                            lastError = null,
-                        )
-                    }
-                    BleSendResult.Success(text.length, connectedMacName)
+            if (ack == BtClipboardProtocol.ACK_OK) {
+                val summary = "Copied ${text.length} chars to $connectedMacName — press Cmd+V"
+                _state.update {
+                    it.copy(
+                        statusMessage = summary,
+                        lastSyncedSummary = summary,
+                        lastError = null,
+                    )
                 }
-                BleClipboardProtocol.ACK_WRONG_PIN -> {
-                    val msg = "Wrong Pairing PIN — check the 6-digit PIN in your Mac menu bar."
-                    _state.update { it.copy(lastError = msg, statusMessage = msg) }
-                    BleSendResult.Failure(msg)
-                }
-                else -> {
-                    val msg = "Mac rejected clipboard payload (ack=$ack)."
-                    _state.update { it.copy(lastError = msg, statusMessage = msg) }
-                    BleSendResult.Failure(msg)
-                }
+                BtSendResult.Success(text.length, connectedMacName)
+            } else {
+                val msg = "Mac rejected clipboard payload (ack=$ack)."
+                _state.update { it.copy(lastError = msg, statusMessage = msg) }
+                BtSendResult.Failure(msg)
             }
         } catch (e: IOException) {
             Log.w(TAG, "RFCOMM write/read error", e)
@@ -309,12 +345,13 @@ object BleClipboardClient {
             val msg = "Bluetooth connection dropped while sending."
             _state.update {
                 it.copy(
-                    connectionState = BleConnectionState.Disconnected,
+                    connectionState = BtConnectionState.Disconnected,
                     lastError = msg,
                     statusMessage = msg,
                 )
             }
-            BleSendResult.Failure(msg)
+            requestTileRefresh()
+            BtSendResult.Failure(msg)
         } finally {
             _state.update { it.copy(isSending = false) }
         }
@@ -325,6 +362,18 @@ object BleClipboardClient {
         activeSocket = null
         if (s != null) {
             runCatching { s.close() }
+        }
+    }
+
+    private fun requestTileRefresh() {
+        if (!initialized) return
+        scope.launch {
+            runCatching {
+                TileService.requestListeningState(
+                    appContext,
+                    ComponentName(appContext, TypeClipboardTileService::class.java),
+                )
+            }
         }
     }
 }

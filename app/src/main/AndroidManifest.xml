@@ -4,32 +4,14 @@
     <uses-feature
         android:name="android.hardware.bluetooth"
         android:required="true" />
-    <uses-feature
-        android:name="android.hardware.bluetooth_le"
-        android:required="false" />
 
-    <!-- Legacy Bluetooth permissions (Android 9-11) -->
+    <!-- Legacy Bluetooth permission (Android 9-11) -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_ADMIN"
-        android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
 
-    <!-- Android 12+ Bluetooth permissions (neverForLocation avoids Location prompt for BLE scan) -->
+    <!-- Android 12+ Bluetooth permission (paired devices + RFCOMM only) -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
-
-    <!-- Keep Bluetooth HID / BLE connection alive while switching to Authenticator/OTP apps -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -50,7 +32,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Transparent trampoline activity for 1-tap Quick Settings tile, Notification action, and Share sheet -->
+        <!-- Transparent trampoline activity for 1-tap Quick Settings tile and Android Share sheet -->
         <activity
             android:name=".QuickTypeActivity"
             android:excludeFromRecents="true"
@@ -65,11 +47,6 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name=".hid.HidKeyboardService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
 
         <service
             android:name=".tile.TypeClipboardTileService"

@@ -24,17 +24,11 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
     ]
 
     weak var delegate: ClipboardServerDelegate?
-    var pairingPin: String
 
     private var sdpRecord: IOBluetoothSDPServiceRecord?
     private var incomingNotification: IOBluetoothUserNotification?
     private var channelDecoders: [ObjectIdentifier: FrameDecoder] = [:]
     private var activeChannels: [ObjectIdentifier: IOBluetoothRFCOMMChannel] = [:]
-
-    init(pairingPin: String) {
-        self.pairingPin = pairingPin
-        super.init()
-    }
 
     func start() {
         stop()
@@ -80,7 +74,7 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
         print("RFCOMM clipboard receiver listening on channel \(channelID)")
         fflush(stdout)
-        delegate?.serverDidUpdateState("Listening over Bluetooth (ch \(channelID) • Cmd+V ready)", isReady: true)
+        delegate?.serverDidUpdateState("Listening over Bluetooth (Cmd+V ready)", isReady: true)
     }
 
     func stop() {
@@ -123,7 +117,7 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
         channelDecoders[id] = decoder
 
         let peer = channel.getDevice()?.name ?? "Phone"
-        let results = decoder.append(Data(bytes: ptr, count: dataLength), expectedPin: pairingPin)
+        let results = decoder.append(Data(bytes: ptr, count: dataLength))
         for (ack, result) in results {
             switch result {
             case .ok(let text):
@@ -134,8 +128,6 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
                     deviceName: peer
                 )
                 delegate?.serverDidReceiveClipboard(event)
-            case .wrongPin:
-                delegate?.serverDidRejectWrite("Rejected: PIN mismatch")
             case .malformed(let reason):
                 delegate?.serverDidRejectWrite(reason)
             }

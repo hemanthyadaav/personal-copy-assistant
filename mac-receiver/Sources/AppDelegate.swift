@@ -2,52 +2,34 @@ import AppKit
 import Foundation
 
 final class AppDelegate: NSObject, NSApplicationDelegate, ClipboardServerDelegate {
-    private static let pinDefaultsKey = "pairing_pin"
     private static let soundDefaultsKey = "play_sound_on_sync"
 
     private var statusItem: NSStatusItem!
     private var server: RfcommClipboardServer!
 
     private var statusMenuItem: NSMenuItem!
-    private var pinMenuItem: NSMenuItem!
     private var lastSyncMenuItem: NSMenuItem!
     private var soundMenuItem: NSMenuItem!
 
     private var resetIconWorkItem: DispatchWorkItem?
-    private var pairingPin: String = ""
     private var playSoundOnSync: Bool = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        pairingPin = loadOrCreatePin()
         playSoundOnSync = UserDefaults.standard.object(forKey: Self.soundDefaultsKey) as? Bool ?? true
 
         setupMenuBar()
-        server = RfcommClipboardServer(pairingPin: pairingPin)
+        server = RfcommClipboardServer()
         server.delegate = self
         server.start()
 
-        print("Personal Copy Receiver started. Pairing PIN: \(pairingPin)")
+        print("Personal Copy Receiver started (Bluetooth paired-device encryption active)")
         fflush(stdout)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         server?.stop()
-    }
-
-    private func loadOrCreatePin() -> String {
-        if let saved = UserDefaults.standard.string(forKey: Self.pinDefaultsKey), saved.count == 6 {
-            return saved
-        }
-        return generateAndSaveNewPin()
-    }
-
-    @discardableResult
-    private func generateAndSaveNewPin() -> String {
-        let pin = String(format: "%06d", Int.random(in: 100000...999999))
-        UserDefaults.standard.set(pin, forKey: Self.pinDefaultsKey)
-        return pin
     }
 
     private func setupMenuBar() {
@@ -63,20 +45,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ClipboardServerDelegat
         lastSyncMenuItem = NSMenuItem(title: "Last synced: never", action: nil, keyEquivalent: "")
         lastSyncMenuItem.isEnabled = false
         menu.addItem(lastSyncMenuItem)
-
-        menu.addItem(.separator())
-
-        pinMenuItem = NSMenuItem(title: "Pairing PIN: \(pairingPin)", action: nil, keyEquivalent: "")
-        pinMenuItem.isEnabled = false
-        menu.addItem(pinMenuItem)
-
-        let copyPinItem = NSMenuItem(title: "Copy Pairing PIN", action: #selector(copyPin), keyEquivalent: "c")
-        copyPinItem.target = self
-        menu.addItem(copyPinItem)
-
-        let regenPinItem = NSMenuItem(title: "Regenerate PIN", action: #selector(regeneratePin), keyEquivalent: "")
-        regenPinItem.target = self
-        menu.addItem(regenPinItem)
 
         menu.addItem(.separator())
 
@@ -114,19 +82,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ClipboardServerDelegat
         }
         resetIconWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
-    }
-
-    @objc private func copyPin() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(pairingPin, forType: .string)
-    }
-
-    @objc private func regeneratePin() {
-        pairingPin = generateAndSaveNewPin()
-        server.pairingPin = pairingPin
-        pinMenuItem.title = "Pairing PIN: \(pairingPin)"
-        print("Pairing PIN regenerated: \(pairingPin)")
-        fflush(stdout)
     }
 
     @objc private func toggleSound() {

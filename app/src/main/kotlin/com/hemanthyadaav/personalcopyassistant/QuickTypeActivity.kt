@@ -5,20 +5,15 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import com.hemanthyadaav.personalcopyassistant.ble.BleClipboardClient
-import com.hemanthyadaav.personalcopyassistant.ble.BleSendResult
-import com.hemanthyadaav.personalcopyassistant.data.AppPreferences
-import com.hemanthyadaav.personalcopyassistant.data.SendMode
-import com.hemanthyadaav.personalcopyassistant.hid.HidKeyboardController
-import com.hemanthyadaav.personalcopyassistant.hid.TypeResult
+import com.hemanthyadaav.personalcopyassistant.bt.BtClipboardClient
+import com.hemanthyadaav.personalcopyassistant.bt.BtSendResult
 
 /**
- * Invisible, no-history trampoline Activity launched from the Quick Settings tile,
- * the persistent notification button, or the Android Share menu.
+ * Invisible, no-history trampoline Activity launched from the Quick Settings tile
+ * or the Android Share menu ("Share -> Send to Mac").
  *
  * Reads the clipboard after obtaining brief window focus (Android 10-15 requirement),
- * sends it over BLE to the Mac clipboard (Cmd+V) or types it via Bluetooth HID depending
- * on the selected mode, and finishes immediately.
+ * sends it over Bluetooth RFCOMM straight to the paired Mac clipboard (Cmd+V), and finishes.
  */
 class QuickTypeActivity : Activity() {
 
@@ -26,8 +21,7 @@ class QuickTypeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        HidKeyboardController.init(this)
-        BleClipboardClient.init(this)
+        BtClipboardClient.init(this)
 
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -62,26 +56,12 @@ class QuickTypeActivity : Activity() {
 
     private fun dispatchAndFinish(text: String) {
         val appCtx = applicationContext
-        val mode = AppPreferences(appCtx).load().sendMode
-        when (mode) {
-            SendMode.BLE_CLIPBOARD -> {
-                BleClipboardClient.sendTextAsync(text) { result ->
-                    val msg = when (result) {
-                        is BleSendResult.Success -> "Copied to ${result.macName} (${result.charCount} chars) — Cmd+V"
-                        is BleSendResult.Failure -> result.reason
-                    }
-                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
-                }
+        BtClipboardClient.sendTextAsync(text) { result ->
+            val msg = when (result) {
+                is BtSendResult.Success -> "Copied to ${result.macName} (${result.charCount} chars) — Cmd+V"
+                is BtSendResult.Failure -> result.reason
             }
-            SendMode.HID_KEYBOARD -> {
-                HidKeyboardController.typeTextAsync(rawText = text, autoConnect = true) { result ->
-                    val msg = when (result) {
-                        is TypeResult.Success -> "Typed ${result.typedCount} keys to ${result.hostName}"
-                        is TypeResult.Failure -> result.reason
-                    }
-                    Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
-                }
-            }
+            Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()
         }
         finish()
     }

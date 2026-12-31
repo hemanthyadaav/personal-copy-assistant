@@ -2,19 +2,17 @@ import Foundation
 
 enum FrameDecodeResult: Equatable {
     case ok(text: String)
-    case wrongPin
     case malformed(reason: String)
 }
 
 final class FrameDecoder {
     static let ackOk: UInt8 = 0x00
-    static let ackWrongPin: UInt8 = 0x01
     static let ackMalformed: UInt8 = 0x02
     static let maxFrameBytes = 1_048_576
 
     private var buffer = Data()
 
-    func append(_ data: Data, expectedPin: String) -> [(ack: UInt8, result: FrameDecodeResult)] {
+    func append(_ data: Data) -> [(ack: UInt8, result: FrameDecodeResult)] {
         buffer.append(data)
         var outputs: [(UInt8, FrameDecodeResult)] = []
 
@@ -40,8 +38,11 @@ final class FrameDecoder {
             let frameData = buffer.subdata(in: frameStart..<frameEnd)
             buffer.removeSubrange(buffer.startIndex..<frameEnd)
 
-            let parsed = parseFrame(frameData, expectedPin: expectedPin)
-            outputs.append(parsed)
+            if let text = String(data: frameData, encoding: .utf8) {
+                outputs.append((Self.ackOk, .ok(text: text)))
+            } else {
+                outputs.append((Self.ackMalformed, .malformed(reason: "Invalid UTF-8 payload")))
+            }
         }
 
         return outputs
@@ -49,20 +50,5 @@ final class FrameDecoder {
 
     func reset() {
         buffer.removeAll()
-    }
-
-    private func parseFrame(_ payload: Data, expectedPin: String) -> (UInt8, FrameDecodeResult) {
-        guard let decoded = String(data: payload, encoding: .utf8),
-              let newlineIdx = decoded.firstIndex(of: "\n") else {
-            return (Self.ackMalformed, .malformed(reason: "Malformed clipboard frame"))
-        }
-
-        let receivedPin = String(decoded[..<newlineIdx])
-        guard receivedPin == expectedPin else {
-            return (Self.ackWrongPin, .wrongPin)
-        }
-
-        let textStart = decoded.index(after: newlineIdx)
-        return (Self.ackOk, .ok(text: String(decoded[textStart...])))
     }
 }

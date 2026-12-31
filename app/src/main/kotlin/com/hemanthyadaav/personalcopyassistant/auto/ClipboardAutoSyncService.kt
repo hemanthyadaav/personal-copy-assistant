@@ -12,19 +12,18 @@ import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
-import com.hemanthyadaav.personalcopyassistant.ble.BleClipboardClient
-import com.hemanthyadaav.personalcopyassistant.ble.BleSendResult
+import com.hemanthyadaav.personalcopyassistant.bt.BtClipboardClient
+import com.hemanthyadaav.personalcopyassistant.bt.BtSendResult
 import com.hemanthyadaav.personalcopyassistant.data.AppPreferences
-import com.hemanthyadaav.personalcopyassistant.data.SendMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Local AccessibilityService that detects copy events across apps (Android 13-15 SystemUI
- * clipboard overlay, "Copied" toasts, or Copy button clicks), briefly takes window focus via
- * a 1x1 transparent TYPE_ACCESSIBILITY_OVERLAY view to read the clipboard in compliance with
- * Android 10-15 clipboard privacy rules, and pushes changed text to the Mac over BLE for Cmd+V.
+ * Local AccessibilityService (included only in the `autosync` flavor) that detects copy events
+ * across apps, briefly takes window focus via a 1x1 transparent TYPE_ACCESSIBILITY_OVERLAY view
+ * to read the clipboard in compliance with Android 10-15 privacy rules, and pushes changed text
+ * straight to your paired Mac's clipboard over Bluetooth RFCOMM for Cmd+V.
  */
 class ClipboardAutoSyncService : AccessibilityService() {
 
@@ -39,7 +38,7 @@ class ClipboardAutoSyncService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = AppPreferences(this)
-        BleClipboardClient.init(this)
+        BtClipboardClient.init(this)
         _isRunning.value = true
         Log.d(TAG, "ClipboardAutoSyncService connected")
     }
@@ -51,14 +50,12 @@ class ClipboardAutoSyncService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // No ongoing speech/feedback to interrupt
+        // No ongoing feedback to interrupt
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val settings = prefs.load()
-        if (!settings.autoSyncOnCopy || settings.sendMode != SendMode.BLE_CLIPBOARD) return
-        if (settings.blePairingPin.length != 6) return
+        if (!prefs.load().autoSyncOnCopy) return
 
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg == packageName) return
@@ -150,8 +147,6 @@ class ClipboardAutoSyncService : AccessibilityService() {
                 try {
                     handleClipboardRead()
                 } finally {
-                    // Must remove asynchronously; removeViewImmediate inside onWindowFocusChanged
-                    // nulls ViewRootImpl.mView while Android 15 still reads mView.getLayoutParams().
                     mainHandler.post { cleanup() }
                 }
             }
@@ -176,25 +171,24 @@ class ClipboardAutoSyncService : AccessibilityService() {
         val text = clip.getItemAt(0).coerceToText(this)?.toString()
         if (text.isNullOrBlank()) return
 
-        // Avoid re-sending identical clip if timestamp hasn't advanced
         if (timestamp > 0 && timestamp == lastClipTimestamp) return
         if (timestamp <= 0 && text == lastSyncedText) return
 
         lastClipTimestamp = timestamp
         lastSyncedText = text
 
-        Log.d(TAG, "Auto-syncing ${text.length} chars to Mac clipboard over BLE")
-        BleClipboardClient.sendTextAsync(text) { result ->
+        Log.d(TAG, "Auto-syncing ${text.length} chars to Mac clipboard over Bluetooth")
+        BtClipboardClient.sendTextAsync(text) { result ->
             when (result) {
-                is BleSendResult.Success -> {
+                is BtSendResult.Success -> {
                     Toast.makeText(
                         applicationContext,
                         "Copied to Mac (${result.charCount} chars) — Cmd+V",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
-                is BleSendResult.Failure -> {
-                    Log.w(TAG, "Auto-sync BLE send failed: ${result.reason}")
+                is BtSendResult.Failure -> {
+                    Log.w(TAG, "Auto-sync send failed: ${result.reason}")
                 }
             }
         }

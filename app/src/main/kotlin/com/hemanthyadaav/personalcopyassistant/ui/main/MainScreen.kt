@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,9 +26,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -45,17 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hemanthyadaav.personalcopyassistant.BuildConfig
-import com.hemanthyadaav.personalcopyassistant.ble.BleConnectionState
-import com.hemanthyadaav.personalcopyassistant.ble.BleUiState
-import com.hemanthyadaav.personalcopyassistant.data.SendMode
-import com.hemanthyadaav.personalcopyassistant.hid.ConnectionState
-import com.hemanthyadaav.personalcopyassistant.hid.HidUiState
-import com.hemanthyadaav.personalcopyassistant.hid.PairedHost
+import com.hemanthyadaav.personalcopyassistant.bt.BtConnectionState
+import com.hemanthyadaav.personalcopyassistant.bt.BtUiState
+import com.hemanthyadaav.personalcopyassistant.bt.PairedMac
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,14 +55,12 @@ fun MainScreen(
     viewModel: MainScreenViewModel,
     onRequestPermissions: () -> Unit,
     onEnableBluetooth: () -> Unit,
-    onMakeDiscoverable: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenAppInfoSettings: () -> Unit,
     onReadClipboard: () -> String?,
 ) {
-    val hidState by viewModel.hidState.collectAsStateWithLifecycle()
-    val bleState by viewModel.bleState.collectAsStateWithLifecycle()
+    val btState by viewModel.btState.collectAsStateWithLifecycle()
     val isAutoSyncRunning by viewModel.isAutoSyncServiceRunning.collectAsStateWithLifecycle()
     val extras by viewModel.extras.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -80,13 +70,6 @@ fun MainScreen(
         snackbarHostState.showSnackbar(msg)
         viewModel.clearFeedback()
     }
-
-    val mode = extras.settings.sendMode
-    val needsPerms = when (mode) {
-        SendMode.BLE_CLIPBOARD -> !bleState.hasScanPermission || !bleState.hasConnectPermission
-        SendMode.HID_KEYBOARD -> !hidState.hasBluetoothPermission
-    }
-    val btOff = !hidState.isBluetoothEnabled
 
     Scaffold(
         topBar = {
@@ -99,11 +82,7 @@ fun MainScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (mode == SendMode.BLE_CLIPBOARD) {
-                                "Mac Clipboard Sync (Cmd+V over BLE)"
-                            } else {
-                                "Bluetooth HID Keyboard (Zero Mac App)"
-                            },
+                            text = "Bluetooth Mac Clipboard Sync (Cmd+V)",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -118,404 +97,103 @@ fun MainScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Mode Switcher
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = mode == SendMode.BLE_CLIPBOARD,
-                    onClick = { viewModel.setSendMode(SendMode.BLE_CLIPBOARD) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) {
-                    Text("Mac Cmd+V (BLE)", maxLines = 1)
-                }
-                SegmentedButton(
-                    selected = mode == SendMode.HID_KEYBOARD,
-                    onClick = { viewModel.setSendMode(SendMode.HID_KEYBOARD) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) {
-                    Text("BT Keyboard", maxLines = 1)
-                }
-            }
-
-            if (needsPerms) {
+            if (!btState.hasConnectPermission) {
                 ActionNoticeCard(
-                    title = "Bluetooth Permissions Needed",
-                    body = "Allow Nearby Devices so this phone can scan and send copies to your Mac over Bluetooth.",
-                    buttonLabel = "Grant Permissions",
+                    title = "Bluetooth Permission Needed",
+                    body = "Allow Nearby Devices so this phone can send copied text to your paired Mac.",
+                    buttonLabel = "Grant Permission",
                     onClick = onRequestPermissions,
                 )
-            } else if (btOff) {
+            } else if (!btState.isBluetoothEnabled) {
                 ActionNoticeCard(
                     title = "Bluetooth Is Off",
-                    body = "Turn on Bluetooth to connect to your Mac.",
+                    body = "Turn on Bluetooth to sync clipboard copies to your Mac.",
                     buttonLabel = "Turn On Bluetooth",
                     onClick = onEnableBluetooth,
                 )
             }
 
-            if (mode == SendMode.BLE_CLIPBOARD) {
-                BleClipboardSection(
-                    bleState = bleState,
-                    pin = extras.settings.blePairingPin,
+            // 1. Live Bluetooth Connection Status Card
+            ConnectionStatusCard(
+                btState = btState,
+                onConnect = viewModel::connectMac,
+                onDisconnect = viewModel::disconnectMac,
+            )
+
+            // 2. Auto-Sync Every Copy (autosync flavor) or 1-Tap Shortcut Tip (standard flavor)
+            if (BuildConfig.AUTO_SYNC_SUPPORTED) {
+                AutoSyncCard(
                     autoSyncEnabled = extras.settings.autoSyncOnCopy,
-                    isAutoSyncServiceRunning = isAutoSyncRunning,
-                    clipboardPreview = extras.clipboardPreview,
-                    manualText = extras.manualText,
-                    onPinChange = viewModel::updateBlePin,
-                    onConnect = viewModel::connectBleMac,
-                    onDisconnect = viewModel::disconnectBleMac,
-                    onAutoSyncToggle = viewModel::setAutoSyncOnCopy,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    isServiceRunning = isAutoSyncRunning,
+                    onToggle = viewModel::setAutoSyncOnCopy,
                     onOpenAppInfoSettings = onOpenAppInfoSettings,
-                    onRefreshClipboard = { viewModel.updateClipboardPreview(onReadClipboard()) },
-                    onSendClipboard = {
-                        val current = onReadClipboard()
-                        viewModel.updateClipboardPreview(current)
-                        viewModel.sendToMacClipboard(current.orEmpty())
-                    },
-                    onManualTextChange = viewModel::updateManualText,
-                    onSendManual = { viewModel.sendToMacClipboard(extras.manualText) },
-                    onFillSample = { viewModel.updateManualText("123456") },
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 )
             } else {
-                HidKeyboardSection(
-                    hidState = hidState,
-                    clipboardPreview = extras.clipboardPreview,
-                    manualText = extras.manualText,
-                    onConnect = viewModel::connectSelectedHid,
-                    onDisconnect = viewModel::disconnectHid,
-                    onRefreshClipboard = { viewModel.updateClipboardPreview(onReadClipboard()) },
-                    onTypeClipboard = {
-                        val current = onReadClipboard()
-                        viewModel.updateClipboardPreview(current)
-                        viewModel.typeTextHid(current.orEmpty())
-                    },
-                    onManualTextChange = viewModel::updateManualText,
-                    onSendManual = { viewModel.typeTextHid(extras.manualText) },
-                    onFillSample = { viewModel.updateManualText("123456") },
-                    onSelectDevice = viewModel::selectHidDevice,
-                    onRefreshDevices = viewModel::refreshAllBluetoothState,
-                    onMakeDiscoverable = onMakeDiscoverable,
-                    onOpenBluetoothSettings = onOpenBluetoothSettings,
-                    onTrimChange = viewModel::setTrimWhitespace,
-                    onPressEnterChange = viewModel::setPressEnterAfterTyping,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-}
-
-@Composable
-private fun BleClipboardSection(
-    bleState: BleUiState,
-    pin: String,
-    autoSyncEnabled: Boolean,
-    isAutoSyncServiceRunning: Boolean,
-    clipboardPreview: String?,
-    manualText: String,
-    onPinChange: (String) -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onAutoSyncToggle: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
-    onOpenAppInfoSettings: () -> Unit,
-    onRefreshClipboard: () -> Unit,
-    onSendClipboard: () -> Unit,
-    onManualTextChange: (String) -> Unit,
-    onSendManual: () -> Unit,
-    onFillSample: () -> Unit,
-) {
-    val isConnected = bleState.connectionState is BleConnectionState.Connected
-    val isBusy = bleState.connectionState is BleConnectionState.Scanning ||
-        bleState.connectionState is BleConnectionState.Connecting
-
-    val containerColor = when {
-        isConnected -> MaterialTheme.colorScheme.primaryContainer
-        isBusy -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-
-    val badgeLabel = when (val conn = bleState.connectionState) {
-        is BleConnectionState.Connected -> "BLE CONNECTED • ${conn.macName}"
-        is BleConnectionState.Connecting -> "CONNECTING • ${conn.macName}"
-        BleConnectionState.Scanning -> "SCANNING FOR MAC…"
-        BleConnectionState.Disconnected -> "DISCONNECTED"
-    }
-
-    // 1. BLE Connection Status Card
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (isConnected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                },
-            ) {
-                Text(
-                    text = badgeLabel,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isConnected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-            }
-
-            Text(
-                text = bleState.lastError ?: bleState.statusMessage,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (bleState.lastError != null) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isConnected) {
-                    OutlinedButton(onClick = onDisconnect) {
-                        Text("Disconnect")
-                    }
-                } else {
-                    Button(
-                        onClick = onConnect,
-                        enabled = !isBusy && bleState.hasScanPermission && bleState.hasConnectPermission && bleState.isBluetoothEnabled,
-                    ) {
-                        Text(if (isBusy) "Searching…" else "Scan & Connect Mac")
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Pairing PIN Card
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Mac Pairing PIN",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = "Enter the 6-digit PIN shown in Personal Copy Receiver in your Mac's menu bar.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = pin,
-                onValueChange = onPinChange,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("6-digit PIN (e.g. 482910)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
-        }
-    }
-
-    // 3. Auto-Sync Every Copy Card (autosync flavor) or 1-Tap Shortcut Tip (standard flavor)
-    if (BuildConfig.AUTO_SYNC_SUPPORTED) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    ),
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            text = "Auto-Sync Every Copy",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "1-Tap Shortcut Tip",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (isAutoSyncServiceRunning) {
-                                "Accessibility service active — copies sync straight to Mac Cmd+V!"
-                            } else {
-                                "Enable Accessibility Service once so every copy automatically syncs to Mac Cmd+V."
-                            },
+                            text = "Add the \"Send to Mac\" Quick Settings tile (next to Wi-Fi & Bluetooth) or use Share → Send to Mac to sync your clipboard without switching apps.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(
-                        checked = autoSyncEnabled,
-                        onCheckedChange = onAutoSyncToggle,
-                    )
                 }
+            }
 
-                if (!isAutoSyncServiceRunning) {
-                    Text(
-                        text = "Android 13–15 sideload tip: if Accessibility is restricted, tap Step 1 first → ⋮ (top right) → Allow restricted settings.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(
-                        onClick = onOpenAppInfoSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("1. Open App Info (Allow Restricted Settings)")
-                    }
-                    FilledTonalButton(
-                        onClick = onOpenAccessibilitySettings,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("2. Enable Auto-Sync in Accessibility Settings")
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Ready: copy any RSA code or text in any app → press Cmd+V on your Mac.",
-                            modifier = Modifier.padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-        }
-    } else {
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "1-Tap Shortcut Tip",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Add the \"Send to Mac\" Quick Settings tile (next to Wi-Fi & Bluetooth) or use Share → Send to Mac to copy text to your Mac clipboard without switching apps.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // 3. Primary Clipboard Action Card
+            ClipboardSendCard(
+                btState = btState,
+                clipboardPreview = extras.clipboardPreview,
+                onRefreshClipboard = { viewModel.updateClipboardPreview(onReadClipboard()) },
+                onSendClipboard = {
+                    val current = onReadClipboard()
+                    viewModel.updateClipboardPreview(current)
+                    viewModel.sendToMacClipboard(current.orEmpty())
+                },
+            )
+
+            // 4. Quick Test Input Card
+            QuickTestCard(
+                text = extras.manualText,
+                isSending = btState.isSending,
+                enabled = btState.hasConnectPermission && btState.isBluetoothEnabled,
+                onTextChange = viewModel::updateManualText,
+                onSend = { viewModel.sendToMacClipboard(extras.manualText) },
+                onFillSample = { viewModel.updateManualText("123456") },
+            )
+
+            // 5. Paired Mac Picker Card
+            PairedMacsCard(
+                devices = btState.bondedDevices,
+                selectedAddress = btState.selectedAddress,
+                connectedAddress = (btState.connectionState as? BtConnectionState.Connected)?.macAddress,
+                onSelect = viewModel::selectDevice,
+                onRefresh = viewModel::refreshBluetoothState,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
-
-    // 4. Manual Clipboard Send Card
-    ClipboardActionCard(
-        title = "Clipboard → Mac Cmd+V",
-        buttonLabel = if (bleState.isSending) "Sending…" else "Send Clipboard to Mac (Cmd+V)",
-        enabled = bleState.hasScanPermission && bleState.hasConnectPermission &&
-            bleState.isBluetoothEnabled && !bleState.isSending && pin.length == 6,
-        clipboardPreview = clipboardPreview,
-        onRefreshClipboard = onRefreshClipboard,
-        onAction = onSendClipboard,
-    )
-
-    // 5. Quick Test Input
-    ManualTypeCard(
-        title = "Quick Test → Mac Cmd+V",
-        buttonLabel = if (bleState.isSending) "Sending…" else "Copy This to Mac (Cmd+V)",
-        text = manualText,
-        enabled = bleState.hasScanPermission && bleState.hasConnectPermission &&
-            bleState.isBluetoothEnabled && !bleState.isSending && pin.length == 6,
-        onTextChange = onManualTextChange,
-        onSend = onSendManual,
-        onFillSample = onFillSample,
-    )
-}
-
-@Composable
-private fun HidKeyboardSection(
-    hidState: HidUiState,
-    clipboardPreview: String?,
-    manualText: String,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onRefreshClipboard: () -> Unit,
-    onTypeClipboard: () -> Unit,
-    onManualTextChange: (String) -> Unit,
-    onSendManual: () -> Unit,
-    onFillSample: () -> Unit,
-    onSelectDevice: (String) -> Unit,
-    onRefreshDevices: () -> Unit,
-    onMakeDiscoverable: () -> Unit,
-    onOpenBluetoothSettings: () -> Unit,
-    onTrimChange: (Boolean) -> Unit,
-    onPressEnterChange: (Boolean) -> Unit,
-) {
-    ConnectionStatusCard(
-        state = hidState,
-        onConnect = onConnect,
-        onDisconnect = onDisconnect,
-    )
-
-    ClipboardActionCard(
-        title = "Clipboard → Type at Cursor",
-        buttonLabel = if (hidState.isTyping) "Typing…" else "Type Clipboard to Mac",
-        enabled = hidState.hasBluetoothPermission && hidState.isBluetoothEnabled &&
-            !hidState.isTyping &&
-            (hidState.connectionState is ConnectionState.Connected || hidState.selectedAddress != null),
-        clipboardPreview = clipboardPreview,
-        onRefreshClipboard = onRefreshClipboard,
-        onAction = onTypeClipboard,
-    )
-
-    ManualTypeCard(
-        title = "Quick Test / Manual Type",
-        buttonLabel = if (hidState.isTyping) "Typing…" else "Type This Text",
-        text = manualText,
-        enabled = hidState.hasBluetoothPermission && hidState.isBluetoothEnabled && !hidState.isTyping,
-        onTextChange = onManualTextChange,
-        onSend = onSendManual,
-        onFillSample = onFillSample,
-    )
-
-    PairedDevicesCard(
-        devices = hidState.bondedDevices,
-        selectedAddress = hidState.selectedAddress,
-        connectedAddress = (hidState.connectionState as? ConnectionState.Connected)?.deviceAddress,
-        onSelect = onSelectDevice,
-        onRefresh = onRefreshDevices,
-        onMakeDiscoverable = onMakeDiscoverable,
-        onOpenBluetoothSettings = onOpenBluetoothSettings,
-    )
-
-    OptionsCard(
-        trimWhitespace = hidState.settings.trimWhitespace,
-        pressEnter = hidState.settings.pressEnterAfterTyping,
-        onTrimChange = onTrimChange,
-        onPressEnterChange = onPressEnterChange,
-    )
 }
 
 @Composable
@@ -526,9 +204,7 @@ private fun ActionNoticeCard(
     onClick: () -> Unit,
 ) {
     Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
         Column(
             modifier = Modifier
@@ -562,12 +238,12 @@ private fun ActionNoticeCard(
 
 @Composable
 private fun ConnectionStatusCard(
-    state: HidUiState,
+    btState: BtUiState,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
-    val isConnected = state.connectionState is ConnectionState.Connected
-    val isConnecting = state.connectionState is ConnectionState.Connecting
+    val isConnected = btState.connectionState is BtConnectionState.Connected
+    val isConnecting = btState.connectionState is BtConnectionState.Connecting
 
     val containerColor = when {
         isConnected -> MaterialTheme.colorScheme.primaryContainer
@@ -575,10 +251,10 @@ private fun ConnectionStatusCard(
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
-    val badgeLabel = when (val conn = state.connectionState) {
-        is ConnectionState.Connected -> "CONNECTED • ${conn.deviceName}"
-        is ConnectionState.Connecting -> "CONNECTING • ${conn.deviceName}"
-        ConnectionState.Disconnected -> if (state.isRegistered) "HID READY • DISCONNECTED" else "DISCONNECTED"
+    val badgeLabel = when (val conn = btState.connectionState) {
+        is BtConnectionState.Connected -> "CONNECTED • ${conn.macName}"
+        is BtConnectionState.Connecting -> "CONNECTING • ${conn.macName}"
+        BtConnectionState.Disconnected -> "DISCONNECTED"
     }
 
     Card(
@@ -613,9 +289,9 @@ private fun ConnectionStatusCard(
             }
 
             Text(
-                text = state.lastError ?: state.statusMessage,
+                text = btState.lastError ?: btState.statusMessage,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (state.lastError != null) {
+                color = if (btState.lastError != null) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.onSurface
@@ -623,18 +299,17 @@ private fun ConnectionStatusCard(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isConnected || isConnecting) {
+                if (isConnected) {
                     OutlinedButton(onClick = onDisconnect) {
                         Text("Disconnect")
                     }
                 } else {
                     Button(
                         onClick = onConnect,
-                        enabled = state.hasBluetoothPermission &&
-                            state.isBluetoothEnabled &&
-                            state.selectedAddress != null,
+                        enabled = !isConnecting && btState.hasConnectPermission &&
+                            btState.isBluetoothEnabled && btState.selectedAddress != null,
                     ) {
-                        Text("Connect to Selected Mac")
+                        Text(if (isConnecting) "Connecting…" else "Connect to Mac")
                     }
                 }
             }
@@ -643,13 +318,12 @@ private fun ConnectionStatusCard(
 }
 
 @Composable
-private fun ClipboardActionCard(
-    title: String,
-    buttonLabel: String,
-    enabled: Boolean,
-    clipboardPreview: String?,
-    onRefreshClipboard: () -> Unit,
-    onAction: () -> Unit,
+private fun AutoSyncCard(
+    autoSyncEnabled: Boolean,
+    isServiceRunning: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onOpenAppInfoSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -663,8 +337,84 @@ private fun ClipboardActionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto-Sync Every Copy",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (isServiceRunning) {
+                            "Active — every copy automatically lands on Mac Cmd+V!"
+                        } else {
+                            "Enable Accessibility Service once so every copy syncs automatically."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = autoSyncEnabled, onCheckedChange = onToggle)
+            }
+
+            if (!isServiceRunning) {
                 Text(
-                    text = title,
+                    text = "Android 13–15 sideload tip: if Accessibility is restricted, tap Step 1 first → ⋮ (top right) → Allow restricted settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = onOpenAppInfoSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("1. Open App Info (Allow Restricted Settings)")
+                }
+                FilledTonalButton(
+                    onClick = onOpenAccessibilitySettings,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("2. Enable Auto-Sync in Accessibility Settings")
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Ready: copy any RSA code or text in any app → press Cmd+V on your Mac.",
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardSendCard(
+    btState: BtUiState,
+    clipboardPreview: String?,
+    onRefreshClipboard: () -> Unit,
+    onSendClipboard: () -> Unit,
+) {
+    val enabled = btState.hasConnectPermission && btState.isBluetoothEnabled &&
+        !btState.isSending && btState.selectedAddress != null
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Clipboard → Mac Cmd+V",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -693,14 +443,14 @@ private fun ClipboardActionCard(
             }
 
             Button(
-                onClick = onAction,
+                onClick = onSendClipboard,
                 enabled = enabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
             ) {
                 Text(
-                    text = buttonLabel,
+                    text = if (btState.isSending) "Sending…" else "Send Clipboard to Mac (Cmd+V)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -710,10 +460,9 @@ private fun ClipboardActionCard(
 }
 
 @Composable
-private fun ManualTypeCard(
-    title: String,
-    buttonLabel: String,
+private fun QuickTestCard(
     text: String,
+    isSending: Boolean,
     enabled: Boolean,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -732,7 +481,7 @@ private fun ManualTypeCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = title,
+                    text = "Quick Test → Mac Cmd+V",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -745,29 +494,28 @@ private fun ManualTypeCard(
                 value = text,
                 onValueChange = onTextChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Enter code or text to send") },
+                placeholder = { Text("Enter code or text to copy to Mac") },
                 singleLine = true,
             )
 
             FilledTonalButton(
                 onClick = onSend,
-                enabled = enabled && text.isNotBlank(),
+                enabled = enabled && !isSending && text.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(buttonLabel)
+                Text(if (isSending) "Sending…" else "Copy This to Mac (Cmd+V)")
             }
         }
     }
 }
 
 @Composable
-private fun PairedDevicesCard(
-    devices: List<PairedHost>,
+private fun PairedMacsCard(
+    devices: List<PairedMac>,
     selectedAddress: String?,
     connectedAddress: String?,
     onSelect: (String) -> Unit,
     onRefresh: () -> Unit,
-    onMakeDiscoverable: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -783,7 +531,7 @@ private fun PairedDevicesCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Paired Devices",
+                    text = "Paired Mac",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -794,7 +542,7 @@ private fun PairedDevicesCard(
 
             if (devices.isEmpty()) {
                 Text(
-                    text = "No paired Bluetooth devices found yet. Tap \"Make Discoverable\" below, then pair this phone from your Mac's Bluetooth Settings.",
+                    text = "No paired Bluetooth devices found. Pair your phone with your Mac in Bluetooth Settings first.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -852,79 +600,11 @@ private fun PairedDevicesCard(
 
             HorizontalDivider()
 
-            Row(
+            OutlinedButton(
+                onClick = onOpenBluetoothSettings,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = onMakeDiscoverable,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Make Discoverable", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onOpenBluetoothSettings,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("BT Settings", maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OptionsCard(
-    trimWhitespace: Boolean,
-    pressEnter: Boolean,
-    onTrimChange: (Boolean) -> Unit,
-    onPressEnterChange: (Boolean) -> Unit,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Keyboard Typing Options",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Trim spaces & newlines", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Strips accidental leading/trailing whitespace from copied codes",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = trimWhitespace, onCheckedChange = onTrimChange)
-            }
-
-            HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Press Enter after typing", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Automatically submits after typing the code",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = pressEnter, onCheckedChange = onPressEnterChange)
+                Text("Open Bluetooth Settings")
             }
         }
     }
