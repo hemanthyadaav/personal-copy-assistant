@@ -24,6 +24,9 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
         0x8B, 0x5F, 0x2A, 0x1C, 0x00, 0x01
     ]
 
+    private static let channelPool: [UInt8] = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+    private static let lastChannelKey = "last_rfcomm_channel_idx"
+
     weak var delegate: ClipboardServerDelegate?
 
     private var sdpRecord: IOBluetoothSDPServiceRecord?
@@ -32,6 +35,12 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var activeChannels: [ObjectIdentifier: IOBluetoothRFCOMMChannel] = [:]
     private var pendingStartWork: DispatchWorkItem?
     private var retryCount = 0
+
+    private func nextPreferredChannel() -> UInt8 {
+        let nextIdx = (UserDefaults.standard.integer(forKey: Self.lastChannelKey) + 1) % Self.channelPool.count
+        UserDefaults.standard.set(nextIdx, forKey: Self.lastChannelKey)
+        return Self.channelPool[nextIdx]
+    }
 
     override init() {
         super.init()
@@ -86,6 +95,7 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
             return
         }
 
+        let preferredChannel = nextPreferredChannel()
         let serviceUUID = IOBluetoothSDPUUID(bytes: Self.serviceUUIDBytes, length: 16)
         let l2capUUID = IOBluetoothSDPUUID(uuid16: 0x0100)
         let rfcommUUID = IOBluetoothSDPUUID(uuid16: 0x0003)
@@ -93,7 +103,7 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
         let serviceDict: [AnyHashable: Any] = [
             "0001 - ServiceClassIDList": [serviceUUID],
-            "0004 - ProtocolDescriptorList": [[l2capUUID], [rfcommUUID, NSNumber(value: 1)]],
+            "0004 - ProtocolDescriptorList": [[l2capUUID], [rfcommUUID, NSNumber(value: preferredChannel)]],
             "0005 - BrowseGroupList": [publicBrowseRoot],
             "0100 - ServiceName*": "Personal Copy Receiver"
         ]
@@ -112,29 +122,23 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
         sdpRecord = record
 
-        // Register RFCOMM incoming listener after SDP publish settles so CBClassicManager is ready
-        let registerWork = DispatchWorkItem { [weak self] in
-            guard let self = self, self.sdpRecord != nil else { return }
-            self.incomingNotification = IOBluetoothRFCOMMChannel.register(
-                forChannelOpenNotifications: self,
-                selector: #selector(self.newRFCOMMChannelOpened(_:channel:)),
-                withChannelID: channelID,
-                direction: kIOBluetoothUserNotificationChannelDirectionIncoming
-            )
+        incomingNotification = IOBluetoothRFCOMMChannel.register(
+            forChannelOpenNotifications: self,
+            selector: #selector(newRFCOMMChannelOpened(_:channel:)),
+            withChannelID: channelID,
+            direction: kIOBluetoothUserNotificationChannelDirectionIncoming
+        )
 
-            if self.incomingNotification == nil {
-                self.sdpRecord?.remove()
-                self.sdpRecord = nil
-                self.delegate?.serverDidUpdateState("Failed to listen on RFCOMM channel \(channelID)", isReady: false)
-                return
-            }
-
-            print("RFCOMM clipboard receiver listening on channel \(channelID)")
-            fflush(stdout)
-            self.delegate?.serverDidUpdateState("Listening over Bluetooth (ch \(channelID) • Cmd+V ready)", isReady: true)
+        if incomingNotification == nil {
+            sdpRecord?.remove()
+            sdpRecord = nil
+            delegate?.serverDidUpdateState("Failed to listen on RFCOMM channel \(channelID)", isReady: false)
+            return
         }
-        pendingStartWork = registerWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: registerWork)
+
+        print("RFCOMM clipboard receiver listening on channel \(channelID)")
+        fflush(stdout)
+        delegate?.serverDidUpdateState("Listening over Bluetooth (ch \(channelID) • Cmd+V ready)", isReady: true)
     }
 
     func stop(keepPendingWork: Bool = false) {
