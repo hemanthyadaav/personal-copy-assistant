@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ClipboardServerDelegat
         soundMenuItem.state = playSoundOnSync ? .on : .off
         menu.addItem(soundMenuItem)
 
+        let restartItem = NSMenuItem(title: "Restart Bluetooth Listener", action: #selector(restartListener), keyEquivalent: "r")
+        restartItem.target = self
+        menu.addItem(restartItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit Personal Copy Receiver", action: #selector(quitApp), keyEquivalent: "q")
@@ -88,6 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ClipboardServerDelegat
         playSoundOnSync.toggle()
         UserDefaults.standard.set(playSoundOnSync, forKey: Self.soundDefaultsKey)
         soundMenuItem.state = playSoundOnSync ? .on : .off
+    }
+
+    @objc private func restartListener() {
+        statusMenuItem.title = "Restarting Bluetooth listener…"
+        server.start()
     }
 
     @objc private func quitApp() {

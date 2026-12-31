@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOBluetooth
 
@@ -29,9 +30,61 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var incomingNotification: IOBluetoothUserNotification?
     private var channelDecoders: [ObjectIdentifier: FrameDecoder] = [:]
     private var activeChannels: [ObjectIdentifier: IOBluetoothRFCOMMChannel] = [:]
+    private var pendingStartWork: DispatchWorkItem?
+    private var retryCount = 0
+
+    override init() {
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(handleSystemWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    @objc private func handleSystemWake() {
+        print("System woke from sleep — restarting Bluetooth RFCOMM listener")
+        fflush(stdout)
+        scheduleStart(delay: 1.5)
+    }
 
     func start() {
-        stop()
+        retryCount = 0
+        // Touch the default host controller first so IOBluetoothCoreBluetoothCoordinator
+        // completes TCC / XPC power-state initialization before we register RFCOMM notifications.
+        _ = IOBluetoothHostController.default()
+        scheduleStart(delay: 0.8)
+    }
+
+    private func scheduleStart(delay: TimeInterval) {
+        pendingStartWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.attemptStart()
+        }
+        pendingStartWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func attemptStart() {
+        stop(keepPendingWork: true)
+
+        guard let controller = IOBluetoothHostController.default(),
+              controller.powerState == kBluetoothHCIPowerStateON else {
+            retryCount += 1
+            let msg = "Waiting for Bluetooth to power on…"
+            delegate?.serverDidUpdateState(msg, isReady: false)
+            if retryCount <= 20 {
+                scheduleStart(delay: 1.0)
+            } else {
+                delegate?.serverDidUpdateState("Bluetooth is Off — turn on Bluetooth and click Restart Listener", isReady: false)
+            }
+            return
+        }
 
         let serviceUUID = IOBluetoothSDPUUID(bytes: Self.serviceUUIDBytes, length: 16)
         let l2capUUID = IOBluetoothSDPUUID(uuid16: 0x0100)
@@ -58,26 +111,38 @@ final class RfcommClipboardServer: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
 
         sdpRecord = record
-        incomingNotification = IOBluetoothRFCOMMChannel.register(
-            forChannelOpenNotifications: self,
-            selector: #selector(newRFCOMMChannelOpened(_:channel:)),
-            withChannelID: channelID,
-            direction: kIOBluetoothUserNotificationChannelDirectionIncoming
-        )
 
-        if incomingNotification == nil {
-            record.remove()
-            sdpRecord = nil
-            delegate?.serverDidUpdateState("Failed to listen on RFCOMM channel \(channelID)", isReady: false)
-            return
+        // Register RFCOMM incoming listener after SDP publish settles so CBClassicManager is ready
+        let registerWork = DispatchWorkItem { [weak self] in
+            guard let self = self, self.sdpRecord != nil else { return }
+            self.incomingNotification = IOBluetoothRFCOMMChannel.register(
+                forChannelOpenNotifications: self,
+                selector: #selector(self.newRFCOMMChannelOpened(_:channel:)),
+                withChannelID: channelID,
+                direction: kIOBluetoothUserNotificationChannelDirectionIncoming
+            )
+
+            if self.incomingNotification == nil {
+                self.sdpRecord?.remove()
+                self.sdpRecord = nil
+                self.delegate?.serverDidUpdateState("Failed to listen on RFCOMM channel \(channelID)", isReady: false)
+                return
+            }
+
+            print("RFCOMM clipboard receiver listening on channel \(channelID)")
+            fflush(stdout)
+            self.delegate?.serverDidUpdateState("Listening over Bluetooth (ch \(channelID) • Cmd+V ready)", isReady: true)
         }
-
-        print("RFCOMM clipboard receiver listening on channel \(channelID)")
-        fflush(stdout)
-        delegate?.serverDidUpdateState("Listening over Bluetooth (Cmd+V ready)", isReady: true)
+        pendingStartWork = registerWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: registerWork)
     }
 
-    func stop() {
+    func stop(keepPendingWork: Bool = false) {
+        if !keepPendingWork {
+            pendingStartWork?.cancel()
+            pendingStartWork = nil
+        }
+
         for (_, ch) in activeChannels {
             ch.setDelegate(nil)
             ch.close()
